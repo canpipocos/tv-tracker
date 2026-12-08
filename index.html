@@ -166,7 +166,8 @@ function chosen() {
   const onePiece = s => s.name === "One Piece (Anime)" || s.name === "One Piece (Manga)";
   const pinnedWait = s => { const f = facts(s); return s.other_wait && !f.next && !f.backlog.length; };  // leaves once episodes appear
   const otherWait = s => s.match !== "ok" || onePiece(s) || pinnedWait(s);  // kept out of the regular tabs
-  const waitlisted = s => !done(s) && !otherWait(s) && (!s.watched.length || facts(s).backlog.length >= 7);  // not started, or 7+ piled up
+  const recent = s => { if (!s.last_tick) return false; const d = new Date(state.today + "T12:00:00"); d.setDate(d.getDate() - 15); return s.last_tick >= d.toISOString().slice(0, 10); };
+  const waitlisted = s => !done(s) && !otherWait(s) && (!s.watched.length || (facts(s).backlog.length >= 7 && !recent(s)));  // not started, or 7+ piled up with no tick in 15 days
   const byName = (a, b) => a[0].name.localeCompare(b[0].name);
   if (tab === "☠️") return state.shows.filter(onePiece).map(s => [s, facts(s)]).sort(byName);
   if (tab === "Waitlist") return state.shows.filter(waitlisted).map(s => [s, facts(s)]).sort(byName);

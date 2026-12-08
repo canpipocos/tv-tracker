@@ -51,6 +51,7 @@ window.cloud = (() => {
           const weekAgo = iso(d);
           const fresh = show.episodes.filter(e => ids.has(e.id) && !current.has(e.id) && weekAgo <= e.date && e.date <= a.today);
           show.fresh_ticks = (show.fresh_ticks || 0) + fresh.length;
+          show.last_tick = a.today;  // ticked in the last 15 days keeps a show out of Waitlist
           ids.forEach(i => current.add(i));
         } else ids.forEach(i => current.delete(i));
         show.watched = [...current].sort((x, y) => x - y);
