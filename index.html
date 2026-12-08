@@ -68,7 +68,8 @@ input[type="checkbox"]:disabled { opacity:.35; cursor:default; }
 .heads { display:flex; gap:8px; margin-top:8px; }
 .heads img { width:56px; height:56px; border-radius:50%; object-fit:cover; object-position:top; background:var(--sep); }
 .rec-tools { margin:8px 0 0; justify-content:space-between; }
-.remove { margin-left:auto; color:var(--danger); background:none; border:0; padding:0; font-size:13px; }
+.icon-buttons { margin-left:auto; display:flex; gap:14px; }
+.icon { background:none; border:0; padding:0; font-size:17px; line-height:1; cursor:pointer; }
 .seasonbar { display:flex; align-items:center; gap:8px; }
 .seasonbar:not(:first-child) { border-top:1px solid var(--sep); margin-top:8px; padding-top:6px; }
 .seasonbar .season { flex:1; min-width:0; }
@@ -134,16 +135,18 @@ function fullDrop(s, season) {
 }
 
 function line(s, f) {
+  if (s.status === "stopped") return "Stopped watching";
   if (f.backlog.length && tab === "Watching" && !query) return Number.isInteger(f.backlog[0].e) ? "Ep. " + f.backlog[0].e : code(f.backlog[0]);
   if (f.backlog.length) return `<b>${f.backlog.length}</b> to ${s.mangaupdates_id ? "read" : "watch"} · next ${code(f.backlog[0])}`;
   if (s.status === "finished" || (s.tvmaze_status === "Ended" && !f.next)) return "Finished watching";  // all done, nothing coming
   if (f.next) return `${s.full_drop || fullDrop(s, f.next.s) ? "Full season" : code(f.next)} · ${pretty(f.next.date)}`;
   if (f.announced) return (s.full_drop ? "Full season · " : "") + pretty(f.announced);
-  if (s.status === "stopped") return "up to date";
   if (/^tba$/i.test(s.csv_date)) return "";
   return esc(s.csv_date || s.tvmaze_status || "no date yet");
 }
 
+let ask = null;  // {html, yes, run}: a 🛑/❌ waiting for confirmation
+let catchUp = null;  // {show, id, earlier}: ticked an episode with earlier aired ones unticked
 let query = "", undo = null, undoTimer = null, farewell = null;  // farewell: show whose goodbye box is open  // undo: {html, run} for the last removal or tick
 function offerUndo(html, run, seconds) {
   undo = {html, run};
@@ -159,24 +162,23 @@ function chosen() {
       .map(s => [s, facts(s)]).sort((a, b) => a[0].name.localeCompare(b[0].name));
   }
   const ended = s => s.tvmaze_status === "Ended";
-  // Stopped shows with no ticks were started, just never recorded, so they stay in Stopped.
+  const done = s => s.status === "finished" || s.status === "stopped";  // only in All
   const onePiece = s => s.name === "One Piece (Anime)" || s.name === "One Piece (Manga)";
   const pinnedWait = s => { const f = facts(s); return s.other_wait && !f.next && !f.backlog.length; };  // leaves once episodes appear
   const otherWait = s => s.match !== "ok" || onePiece(s) || pinnedWait(s);  // kept out of the regular tabs
-  const waitlisted = s => s.status !== "finished" && !otherWait(s) && ((s.status !== "stopped" && !s.watched.length) || facts(s).backlog.length >= 7);  // not started, or 7+ piled up
+  const waitlisted = s => !done(s) && !otherWait(s) && (!s.watched.length || facts(s).backlog.length >= 7);  // not started, or 7+ piled up
   const byName = (a, b) => a[0].name.localeCompare(b[0].name);
   if (tab === "☠️") return state.shows.filter(onePiece).map(s => [s, facts(s)]).sort(byName);
   if (tab === "Waitlist") return state.shows.filter(waitlisted).map(s => [s, facts(s)]).sort(byName);
-  const active = state.shows.filter(s => s.status !== "finished" && (!ended(s) || facts(s).backlog.length) && !waitlisted(s) && !otherWait(s));  // ended shows stay until finished
+  const active = state.shows.filter(s => !done(s) && (!ended(s) || facts(s).backlog.length) && !waitlisted(s) && !otherWait(s));  // ended shows stay until finished
   const rows = active.map(s => [s, facts(s)]);
-  const inProgress = s => s.status !== "stopped";
-  if (tab === "Watching") return rows.filter(([s, f]) => f.backlog.length && inProgress(s)).sort(([, a], [, b]) => a.backlog.length - b.backlog.length);
+  if (tab === "Watching") return rows.filter(([s, f]) => f.backlog.length).sort(([, a], [, b]) => a.backlog.length - b.backlog.length);
   if (tab === "Upcoming") {
     const when = f => f.next ? f.next.date : f.announced;
-    return rows.filter(([s, f]) => when(f) && !f.backlog.length && inProgress(s)).sort(([, a], [, b]) => when(a).localeCompare(when(b)));
+    return rows.filter(([s, f]) => when(f) && !f.backlog.length).sort(([, a], [, b]) => when(a).localeCompare(when(b)));
   }
-  if (tab === "Renewed") return rows.filter(([s, f]) => !f.next && !f.announced && !f.backlog.length && inProgress(s));
-  if (tab === "Others") return state.shows.filter(s => otherWait(s) && !onePiece(s) && s.status !== "finished").map(s => [s, facts(s)]).sort(byName);
+  if (tab === "Renewed") return rows.filter(([s, f]) => !f.next && !f.announced && !f.backlog.length);
+  if (tab === "Others") return state.shows.filter(s => otherWait(s) && !onePiece(s) && !done(s)).map(s => [s, facts(s)]).sort(byName);
   return state.shows.map(s => [s, facts(s)]).sort((a, b) => a[0].name.localeCompare(b[0].name));
 }
 
@@ -184,7 +186,7 @@ function detail(s, f) {
   const toWatch = n => f.backlog.some(e => e.s === n);
   // Seasons to watch first, earliest first; the rest newest first.
   const seasons = [...new Set(s.episodes.map(e => e.s))].sort((a, b) => toWatch(b) - toWatch(a) || (toWatch(a) ? a - b : b - a));
-  const options = STATUSES.map(x => `<option value="${x}" ${x === s.status ? "selected" : ""}>${STATUS_LABELS[x]}</option>`).join("");
+  const options = (STATUSES.includes(s.status) ? STATUSES : [...STATUSES, s.status]).map(x => `<option value="${x}" ${x === s.status ? "selected" : ""}>${STATUS_LABELS[x]}</option>`).join("");
   const current = (f.backlog[0] || f.next || {s: seasons[0]}).s;
   const body = seasons.map(n => {
     const eps = s.episodes.filter(e => e.s === n);
@@ -204,7 +206,8 @@ function detail(s, f) {
   }).join("");
   return `<div class="detail">${body || `<div class="muted">${s.archived ? "Watched before the tracker." : "No episodes listed yet."}</div>`}
     <div class="tools tools-bottom"><select data-status aria-label="Status">${options}</select>
-    <button class="remove" data-remove>Remove show</button></div></div>`;
+    <span class="icon-buttons">${s.status === "stopped" ? "" : `<button class="icon" data-stop title="Stop watching" aria-label="Stop watching">🛑</button>`}
+    <button class="icon" data-remove title="Remove show" aria-label="Remove show">❌</button></span></div></div>`;
 }
 
 // Plots the last sync didn't have yet (TVmaze often adds them on release day), fetched live once per page load.
@@ -250,7 +253,16 @@ function render() {
   const tombs = document.getElementById("tombs");
   const tombHtml = (state.cancellations || []).map(c => `<div class="tomb" data-name="${esc(c.name)}">🪦 ${esc(c.name)}: cancelled, no season ${c.season}</div>`).join("");
   if (tombs.dataset.html !== tombHtml) { tombs.innerHTML = tombHtml; tombs.dataset.html = tombHtml; }  // don't disturb a swipe
-  document.getElementById("goodbye").innerHTML = !farewell ? "" : `<div class="goodbye-back"><div class="goodbye-box" role="dialog" aria-label="Goodbye">
+  const cu = catchUp && state.shows.find(x => x.name === catchUp.show);
+  const cuEp = cu && cu.episodes.find(e => e.id === catchUp.id);
+  const cuWord = cu && cu.mangaupdates_id ? ["chapter", "read"] : ["episode", "watched"];
+  document.getElementById("goodbye").innerHTML = ask ? `<div class="goodbye-back" data-ask="no"><div class="goodbye-box" role="dialog" aria-label="Confirm">
+    <p>${ask.html}</p>
+    <div class="goodbye-buttons"><button data-ask="no">Cancel</button><button class="primary" data-ask="yes">${ask.yes}</button></div></div></div>`
+    : cuEp ? `<div class="goodbye-back" data-catchup="cancel"><div class="goodbye-box" role="dialog" aria-label="Mark earlier ${cuWord[0]}s">
+    <p>You skipped ${catchUp.earlier.length} earlier ${cuWord[0]}${catchUp.earlier.length === 1 ? "" : "s"} of ${esc(cu.name)}. Mark ${catchUp.earlier.length === 1 ? "it" : "them"} as ${cuWord[1]} too?</p>
+    <div class="goodbye-buttons"><button data-catchup="one">Just ${code(cuEp)}</button><button class="primary" data-catchup="all">Mark all up to ${code(cuEp)}</button></div></div></div>`
+    : !farewell ? "" : `<div class="goodbye-back"><div class="goodbye-box" role="dialog" aria-label="Goodbye">
     <p>🥀 Saying goodbye to ${esc(farewell)}. Let's have a moment of silence.</p>
     <div class="goodbye-buttons"><button data-farewell="later">Not yet</button><button class="primary" data-farewell="done">I'm ready to say goodbye</button></div></div></div>`;
   document.getElementById("undo").innerHTML = undo ? `<div class="alerts"><span>${undo.html}</span> <button data-undo>Undo</button></div>` : "";
@@ -336,17 +348,35 @@ function wire(el, [s]) {
       tick(s, ids, c.checked);
     };
   });
-  el.querySelectorAll("[data-ep]").forEach(c => c.onchange = () => tick(s, [+c.dataset.ep], c.checked));
+  el.querySelectorAll("[data-ep]").forEach(c => c.onchange = () => {
+    const id = +c.dataset.ep, ep = s.episodes.find(e => e.id === id);
+    const before = (a, b) => a.s < b.s || (a.s === b.s && typeof a.e === "number" && typeof b.e === "number" && a.e < b.e);
+    const earlier = c.checked && ep ? s.episodes.filter(e => before(e, ep) && e.date && e.date <= state.today && !e.projected && !s.watched.includes(e.id)).map(e => e.id) : [];
+    if (earlier.length) { catchUp = {show:s.name, id, earlier}; render(); }  // ask before ticking past unwatched ones
+    else tick(s, [id], c.checked);
+  });
   el.querySelectorAll("[data-next]").forEach(c => {
     c.onclick = e => e.stopPropagation();  // ticking doesn't open the show
     c.onchange = () => tick(s, [+c.dataset.next], c.checked);
   });
   const remove = el.querySelector("[data-remove]");
   if (remove) remove.onclick = () => {
-    if (!confirm(`Remove ${s.name}?\n\nIt will disappear from every tab, along with your progress.`)) return;
-    open = null;
-    offerUndo(`Removed ${esc(s.name)}`, () => post("/api/restore", {show:s.name}), 15);
-    post("/api/remove", {show:s.name});
+    ask = {html: `❌ Remove ${esc(s.name)}?<br><span class="muted">It will disappear from every tab, along with your progress.</span>`, yes: "Remove", run: () => {
+      open = null;
+      offerUndo(`Removed ${esc(s.name)}`, () => post("/api/restore", {show:s.name}), 15);
+      post("/api/remove", {show:s.name});
+    }};
+    render();
+  };
+  const stop = el.querySelector("[data-stop]");
+  if (stop) stop.onclick = () => {
+    const before = s.status;
+    ask = {html: `🛑 Stop watching ${esc(s.name)}?<br><span class="muted">It will only stay in All. You can pick a status later to resume.</span>`, yes: "Stop watching", run: () => {
+      open = null;
+      offerUndo(`Stopped watching ${esc(s.name)}`, () => post("/api/status", {show:s.name, status:before}), 15);
+      post("/api/status", {show:s.name, status:"stopped"});
+    }};
+    render();
   };
   const select = el.querySelector("[data-status]");
   if (select) select.onchange = () => post("/api/status", {show:s.name, status:select.value});
@@ -395,6 +425,20 @@ document.getElementById("tabs").onclick = e => { if (e.target.dataset.tab) { tab
 document.getElementById("search").oninput = e => { query = e.target.value.trim(); open = null; render(); };
 // "I'm ready" marks the show Finished: it leaves the other tabs and stays in All.
 document.getElementById("goodbye").onclick = e => {
+  if (ask && e.target.dataset.ask) {
+    const run = e.target.dataset.ask === "yes" && ask.run;
+    ask = null;
+    run ? run() : render();
+    return;
+  }
+  if (catchUp && e.target.dataset.catchup) {
+    const {show, id, earlier} = catchUp, s = state.shows.find(x => x.name === show), pick = e.target.dataset.catchup;
+    catchUp = null;
+    if (s && pick === "all") tick(s, [...earlier, id], true);
+    else if (s && pick === "one") tick(s, [id], true);
+    else render();  // clicked outside the box: nothing ticked
+    return;
+  }
   const choice = e.target.dataset.farewell;
   if (!choice) return;
   const show = farewell;
